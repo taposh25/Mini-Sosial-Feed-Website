@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Social Feed — Tailwind + DaisyUI</title>
+  <!-- Tailwind + DaisyUI CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      plugins: [daisyui],
+      daisyui: {
+        themes: ["dark"],
+      },
+    };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.js"></script>
+</head>
+<body class="bg-base-200 text-base-content">
+
+  <!-- Navbar -->
+  <div class="navbar bg-gray-300 sticky top-0 z-10 backdrop-blur">
+    <div class="flex-1">
+      <a class="btn btn-ghost normal-case text-xl">
+        <span class="w-3 h-3 rounded-full bg-primary mr-2 shadow"></span>
+        MiniBook
+      </a>
+    </div>
+    <div class="flex-none w-full max-w-md">
+      <input id="search" type="text" placeholder="Search posts…" class="input input-bordered w-full" />
+    </div>
+  </div>
+
+  <!-- Container -->
+  <div class="max-w-2xl mx-auto p-4">
+
+    <!-- Composer -->
+    <div class="card bg-base-100 shadow mb-4">
+      <div class="card-body">
+        <textarea id="composer-text" placeholder="What's on your mind?" class="textarea textarea-bordered w-full"></textarea>
+        <div class="card-actions justify-end">
+          <button id="post-btn" class="btn btn-primary">Post</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loader -->
+    <div id="loader" class="flex justify-center my-4">
+      <span class="loading loading-spinner loading-lg text-primary"></span>
+    </div>
+
+    <!-- Feed -->
+    <div id="feed" class="space-y-4 hidden"></div>
+    <p id="empty" class="text-center text-gray-400 mt-6 hidden">No posts found.</p>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast toast-center toast-bottom"></div>
+
+  <script>
+    const API_POSTS = 'https://jsonplaceholder.typicode.com/posts';
+    const API_USERS = 'https://jsonplaceholder.typicode.com/users';
+    const API_COMMENTS = 'https://jsonplaceholder.typicode.com/comments';
+
+    const state = {
+      users: new Map(),
+      posts: [],
+      likes: new Map(),
+      liked: new Set(),
+      commentsLoaded: new Set(),
+      filter: ''
+    };
+
+    const feedEl = document.getElementById('feed');
+    const loaderEl = document.getElementById('loader');
+    const emptyEl = document.getElementById('empty');
+    const searchEl = document.getElementById('search');
+    const toastEl = document.getElementById('toast');
+
+    function toast(msg) {
+      toastEl.innerHTML = `<div class="alert alert-info"><span>${msg}</span></div>`;
+      setTimeout(() => { toastEl.innerHTML = ''; }, 2000);
+    }
+
+    async function init() {
+      try {
+        const [posts, users] = await Promise.all([
+          fetch(API_POSTS).then(r => r.json()),
+          fetch(API_USERS).then(r => r.json())
+        ]);
+        users.forEach(u => state.users.set(u.id, u));
+        state.posts = posts.slice(0, 90);
+        state.posts.forEach(p => state.likes.set(p.id, Math.floor(Math.random() * 50)));
+        render();
+      } catch (err) {
+        loaderEl.hidden = true;
+        toast('Failed to load feed');
+      }
+    }
+
+    function render() {
+      loaderEl.classList.add("hidden");
+      feedEl.innerHTML = '';
+      const q = state.filter.trim().toLowerCase();
+      const posts = state.posts.filter(p => !q || p.title.toLowerCase().includes(q) || p.body.toLowerCase().includes(q));
+      feedEl.classList.toggle("hidden", posts.length === 0);
+      emptyEl.classList.toggle("hidden", posts.length !== 0);
+      for (const post of posts) {
+        const card = createPostCard(post);
+        feedEl.appendChild(card);
+      }
+    }
+
+    function createPostCard(post) {
+      const user = state.users.get(post.userId) || { name: 'Unknown', username: 'user', id: 0 };
+      const card = document.createElement('div');
+      card.className = 'card bg-base-100 shadow';
+
+      card.innerHTML = `
+        <div class="card-body">
+          <div class="flex items-center gap-3">
+            <img class="w-10 h-10 rounded-full border" src="https://i.pravatar.cc/80?u=${user.id}" />
+            <div>
+              <div class="font-bold">${user.name}</div>
+              <div class="text-sm text-gray-400">@${user.username} · post #${post.id}</div>
+            </div>
+          </div>
+          <h3 class="text-lg font-semibold mt-2">${capitalize(post.title)}</h3>
+          <p>${post.body}</p>
+        </div>
+        <figure>
+          <img src="https://picsum.photos/seed/${post.id}/800/400" alt="Post image ${post.id}" />
+        </figure>
+        <div class="card-actions justify-between px-4 py-2 border-t">
+          <button class="btn btn-sm like" aria-pressed="${state.liked.has(post.id)}">👍 Like <span class="ml-1 count">${state.likes.get(post.id) ?? 0}</span></button>
+          <button class="btn btn-sm comment-toggle">💬 Comments</button>
+          <button class="btn btn-sm share">🔗 Share</button>
+        </div>
+        <div class="comments px-4 py-2 hidden">
+          <div class="comment-list space-y-2"></div>
+          <form class="comment-form flex gap-2 mt-2">
+            <input name="text" placeholder="Write a comment…" class="input input-bordered flex-1" />
+            <button class="btn btn-primary btn-sm" type="submit">Send</button>
+          </form>
+        </div>
+      `;
+
+      // Like button
+      card.querySelector('.like').addEventListener('click', (e) => {
+        const liked = state.liked.has(post.id);
+        if (liked) {
+          state.liked.delete(post.id);
+          state.likes.set(post.id, (state.likes.get(post.id) || 1) - 1);
+        } else {
+          state.liked.add(post.id);
+          state.likes.set(post.id, (state.likes.get(post.id) || 0) + 1);
+        }
+        e.currentTarget.setAttribute('aria-pressed', String(!liked));
+        e.currentTarget.querySelector('.count').textContent = state.likes.get(post.id);
+      });
+
+      // Comment toggle
+      const commentsSection = card.querySelector('.comments');
+      const listEl = card.querySelector('.comment-list');
+      card.querySelector('.comment-toggle').addEventListener('click', async () => {
+        commentsSection.classList.toggle('hidden');
+        if (!state.commentsLoaded.has(post.id)) {
+          listEl.innerHTML = `<span class="loading loading-spinner"></span>`;
+          try {
+            const data = await fetch(`${API_COMMENTS}?postId=${post.id}`).then(r => r.json());
+            listEl.innerHTML = '';
+            data.slice(0, 3).forEach(c => listEl.appendChild(renderComment(c.name, c.body)));
+            state.commentsLoaded.add(post.id);
+          } catch {
+            listEl.innerHTML = '<p class="text-gray-400">Failed to load comments.</p>';
+          }
+        }
+      });
+
+      // Comment form
+      card.querySelector('.comment-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = e.currentTarget.elements.text;
+        const text = input.value.trim();
+        if (!text) return;
+        listEl.prepend(renderComment("You", text));
+        input.value = '';
+      });
+
+      // Share
+      card.querySelector('.share').addEventListener('click', async () => {
+        const url = location.origin + location.pathname + `#post-${post.id}`;
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(url);
+          toast("Link copied to clipboard");
+        }
+      });
+
+      return card;
+    }
+
+    function renderComment(author, body) {
+      const wrap = document.createElement('div');
+      wrap.className = 'flex gap-2 items-start';
+      wrap.innerHTML = `
+        <img class="w-8 h-8 rounded-full border" src="https://i.pravatar.cc/60?u=${author}">
+        <div class="bg-base-200 p-2 rounded-lg">
+          <div class="font-bold">${author}</div>
+          <div>${body}</div>
+        </div>
+      `;
+      return wrap;
+    }
+
+    function capitalize(str) {
+      return String(str).charAt(0).toUpperCase() + String(str).slice(1);
+    }
+
+    searchEl.addEventListener('input', (e) => { state.filter = e.target.value; render(); });
+
+    document.getElementById('post-btn').addEventListener('click', () => {
+      const ta = document.getElementById('composer-text');
+      const text = ta.value.trim();
+      if (!text) { toast("Write something first"); return; }
+      const newPost = { id: Date.now(), title: text.slice(0, 40), body: text, userId: 1 };
+      state.posts.unshift(newPost);
+      state.likes.set(newPost.id, 0);
+      ta.value = '';
+      render();
+      toast("Posted!");
+    });
+
+    init();
+  </script>
+</body>
+</html>
